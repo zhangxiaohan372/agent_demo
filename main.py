@@ -1,73 +1,77 @@
-import operator
-from typing import Annotated, TypedDict
-from langgraph.graph import END, START, StateGraph
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
+import argparse
+from src.agent import build_graph, AgentState, is_llm_ready
+from src.knowledge import DocumentParser, KnowledgeStore, process_and_store
+
+__all__ = ["build_graph", "AgentState"]
 
 
-# 1. 定义图的状态 (State)
-# Annotated[list[str], operator.add] 表示 messages 字段在各节点返回时执行追加操作，而不是覆盖
-class AgentState(TypedDict):
-    messages: Annotated[list[str], operator.add]
-    count: int
+def run_full_check():
+    """默认执行完整联动自检演示"""
+    print("\n" + "=" * 65)
+    print("🌟 Agent Demo 完整自检与联动演示")
+    print("=" * 65)
 
+    # 1. 运行文档预处理演示
+    from examples.demo_knowledge import run as run_knowledge_demo
+    print("\n>>> [环节 1/2] 测试文档切分与知识库入库...")
+    run_knowledge_demo()
 
-# 2. 定义各个节点 (Nodes)
-def node_greet(state: AgentState) -> dict:
-    print(f"[Node 1: greet] 接收到消息数: {len(state['messages'])}, count: {state.get('count', 0)}")
-    return {
-        "messages": ["系统已就绪，正在准备处理数据..."],
-        "count": state.get("count", 0) + 1,
-    }
+    # 2. 运行 Agent 问答演示
+    from examples.demo_agent import run as run_agent_demo
+    print("\n>>> [环节 2/2] 测试 LangGraph 智能体与工具调用...")
+    run_agent_demo()
 
-
-def node_process(state: AgentState) -> dict:
-    print(f"[Node 2: process] 接收到消息数: {len(state['messages'])}, count: {state.get('count', 0)}")
-    return {
-        "messages": ["数据处理完成，工作流执行成功！"],
-        "count": state.get("count", 0) + 1,
-    }
-
-
-# 3. 构建状态图 (Graph)
-def build_graph():
-    builder = StateGraph(AgentState)
-
-    # 添加节点
-    builder.add_node("greet", node_greet)
-    builder.add_node("process", node_process)
-
-    # 定义执行边 (Edge)
-    builder.add_edge(START, "greet")
-    builder.add_edge("greet", "process")
-    builder.add_edge("process", END)
-
-    # 编译成可执行应用
-    return builder.compile()
+    print("\n" + "=" * 65)
+    print("💡 更多操作命令:")
+    print("  - 启动 Web API 服务:  uv run python main.py --server")
+    print("  - 单独运行知识库演示:  uv run python main.py --knowledge")
+    print("  - 单独运行 Agent 演示: uv run python main.py --agent")
+    print("=" * 65 + "\n")
 
 
 def main():
-    app = build_graph()
+    parser = argparse.ArgumentParser(
+        description="Agent Demo 统一控制台入口",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--server",
+        action="store_true",
+        help="启动 FastAPI Web 接口服务",
+    )
+    parser.add_argument(
+        "--agent",
+        action="store_true",
+        help="仅运行 LangGraph 智能体交互演示",
+    )
+    parser.add_argument(
+        "--knowledge",
+        action="store_true",
+        help="仅运行文档切分与知识库持久化演示",
+    )
 
-    # 打印 ASCII 结构图
-    try:
-        print("=== 工作流拓扑图 ===")
-        print(app.get_graph().draw_ascii())
-    except Exception:
-        pass
+    args = parser.parse_args()
 
-    # 执行图
-    print("\n=== 开始执行工作流 ===")
-    initial_input: AgentState = {
-        "messages": ["用户输入：启动任务流程"],
-        "count": 0,
-    }
-
-    result = app.invoke(initial_input)
-
-    print("\n=== 执行最终输出 ===")
-    print("累计消息队列:")
-    for idx, msg in enumerate(result["messages"], start=1):
-        print(f"  {idx}. {msg}")
-    print(f"最终计数值: {result['count']}")
+    if args.server:
+        import uvicorn
+        from src.config import settings
+        from server import app
+        print(f"🚀 正在启动服务: http://{settings.server_host}:{settings.server_port}")
+        uvicorn.run(app, host=settings.server_host, port=settings.server_port)
+    elif args.agent:
+        from examples.demo_agent import run
+        run()
+    elif args.knowledge:
+        from examples.demo_knowledge import run
+        run()
+    else:
+        run_full_check()
 
 
 if __name__ == "__main__":

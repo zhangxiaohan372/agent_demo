@@ -1,0 +1,41 @@
+from langchain_core.messages import HumanMessage
+from src.agent import build_graph, is_llm_ready, AgentState
+
+
+def run():
+    print("=" * 65)
+    print("🤖 运行 LangGraph Agent 交互演示")
+    print("=" * 65)
+
+    llm_ready = is_llm_ready()
+    if llm_ready:
+        print("🟢 已检测到 OPENAI_API_KEY，将以【真实大模型模式 (ReAct + 工具调用)】运行！")
+    else:
+        print("🟡 未检测到 OPENAI_API_KEY，将以【离线 Mock 模拟模式】运行演示！")
+        print("💡 提示：如需接入真实模型，请在根目录 .env 中配置 OPENAI_API_KEY。")
+
+    app = build_graph()
+
+    question = "请在知识库中帮我检索关于 DocumentParser 和切分器机制的说明。"
+    print(f"\n[用户提问]: {question}\n")
+    print("⏳ 正在流转 LangGraph 工作流...")
+
+    initial_input: AgentState = {
+        "messages": [HumanMessage(content=question)],
+        "count": 0,
+        "extra_info": {},
+    }
+
+    result = app.invoke(initial_input)
+
+    print("\n" + "-" * 40 + " Agent 输出 " + "-" * 40)
+    last_msg = result["messages"][-1]
+    reply = last_msg.content if hasattr(last_msg, "content") else str(last_msg)
+    print(reply)
+    print("-" * 90)
+    print(f"📊 流程总流转步数: {result.get('count', 0)}, 总消息记录数: {len(result['messages'])}")
+    print("=" * 65)
+
+
+if __name__ == "__main__":
+    run()
