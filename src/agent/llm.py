@@ -8,8 +8,7 @@ def get_llm(temperature: float = 0.0) -> ChatOpenAI:
     if not settings.has_openai_key:
         raise ValueError(
             "未检测到有效的 OPENAI_API_KEY！\n"
-            "请在 .env 文件中设置 OPENAI_API_KEY（以及可选的 OPENAI_BASE_URL、OPENAI_MODEL_NAME），"
-            "或使用 mock 模式运行。"
+            "请在 .env 文件中设置 OPENAI_API_KEY（以及可选的 OPENAI_BASE_URL、OPENAI_MODEL_NAME）。"
         )
 
     kwargs = {

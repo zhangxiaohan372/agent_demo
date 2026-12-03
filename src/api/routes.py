@@ -27,7 +27,7 @@ def health_check():
     return {
         "status": "healthy",
         "llm_ready": is_llm_ready(),
-        "model_name": settings.openai_model_name if is_llm_ready() else "mock-offline",
+        "model_name": settings.openai_model_name,
         "database_path": str(settings.default_db_path),
         "indexed_documents_count": len(docs),
     }
@@ -40,8 +40,7 @@ def health_check():
 @router.post("/agent/chat", response_model=ChatResponse, tags=["Agent"])
 def chat_with_agent(req: ChatRequest):
     """与 LangGraph 智能体对话（自动集成知识库检索工具）"""
-    use_mock = req.mock if req.mock is not None else not is_llm_ready()
-    app = build_graph(mock=use_mock)
+    app = build_graph()
 
     initial_input: AgentState = {
         "messages": [HumanMessage(content=req.message)],
@@ -60,7 +59,6 @@ def chat_with_agent(req: ChatRequest):
     return ChatResponse(
         reply=reply_text,
         step_count=result.get("count", 0),
-        is_mock=use_mock,
         history_length=len(result["messages"]),
     )
 

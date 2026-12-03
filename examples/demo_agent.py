@@ -7,12 +7,12 @@ def run():
     print("🤖 运行 LangGraph Agent 交互演示")
     print("=" * 65)
 
-    llm_ready = is_llm_ready()
-    if llm_ready:
-        print("🟢 已检测到 OPENAI_API_KEY，将以【真实大模型模式 (ReAct + 工具调用)】运行！")
-    else:
-        print("🟡 未检测到 OPENAI_API_KEY，将以【离线 Mock 模拟模式】运行演示！")
-        print("💡 提示：如需接入真实模型，请在根目录 .env 中配置 OPENAI_API_KEY。")
+    if not is_llm_ready():
+        print("🟡 未检测到 OPENAI_API_KEY，无法运行真实大模型 Agent。")
+        print("💡 请先在根目录 .env 中配置 OPENAI_API_KEY（以及可选的 OPENAI_BASE_URL、OPENAI_MODEL_NAME）。")
+        return
+
+    print("🟢 已检测到 OPENAI_API_KEY，将以真实大模型模式 (ReAct + 工具调用) 运行！")
 
     app = build_graph()
 

@@ -6,13 +6,11 @@ from pydantic import BaseModel, Field
 
 class ChatRequest(BaseModel):
     message: str = Field(..., description="用户输入的提问或指令", example="系统切分流水线的核心目标是什么？")
-    mock: Optional[bool] = Field(None, description="是否强制使用离线 Mock 模式（默认由是否配置 API Key 决定）")
 
 
 class ChatResponse(BaseModel):
     reply: str = Field(..., description="Agent 最终回复")
     step_count: int = Field(..., description="工作流执行节点步数")
-    is_mock: bool = Field(..., description="本次执行是否处于 Mock 模式")
     history_length: int = Field(..., description="对话历史消息数")
 
 

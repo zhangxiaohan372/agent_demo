@@ -22,7 +22,7 @@ agent_demo/
 │   │   ├── llm.py                     # OpenAI 兼容模型客户端工厂
 │   │   ├── state.py                   # AgentState 状态定义（消息增量追加、计数器）
 │   │   ├── tools.py                   # Agent 知识库检索与文档列表工具集
-│   │   └── graph.py                   # 工作流图构建（支持真实 LLM 与离线 Mock 双模式）
+│   │   └── graph.py                   # 工作流图构建（真实 LLM ReAct + 工具调用）
 │   │
 │   └── api/                           # FastAPI Web 接口服务
 │       ├── app.py                     # 应用工厂与 CORS 中间件配置
@@ -57,7 +57,7 @@ agent_demo/
    - 采用原生 SQLite + FTS5 全文索引 / 关键词匹配进行高效存储与检索，无需沉重的 Embedding 模型部署与冷启动。
 3. **LangGraph 智能体与工具协同**：
    - 智能体通过 ReAct 模式自主决策是否需要调用 `search_knowledge_base` 工具检索事实依据。
-   - 提供**离线 Mock 模式**与**真实 LLM 模式**：未配置 Key 时也可零成本跑通完整的图流转演示。
+   - 接入真实 LLM：在 `.env` 中配置 `OPENAI_API_KEY` 后即可驱动模型自主推理并调用知识库工具。
 4. **统一 FastAPI 服务与规范 API**：
    - 提供 `/agent/chat`、`/knowledge/upload`、`/knowledge/documents`、`/knowledge/search` 等接口与 Swagger 在线文档。
 
