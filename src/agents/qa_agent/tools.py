@@ -5,8 +5,8 @@ from src.knowledge.doc_store import DocStore
 
 @tool
 def search_knowledge_base(query: str) -> str:
-    """在本地知识库中基于关键词检索相关的切片内容。
-    当你需要回答与本地上传的文档、技术指南、架构设计或知识库相关的问题时，使用此工具。
+    """在本地知识库中基于关键词检索相关的段落内容。
+    当你需要回答与上传的文档、技术指南、架构设计或知识库相关的问题时，使用此工具。
 
     Args:
         query: 检索关键词或短语
@@ -15,16 +15,16 @@ def search_knowledge_base(query: str) -> str:
     results = store.search_chunks(keyword=query, limit=4)
 
     if not results:
-        return f"知识库中未检索到与 '{query}' 相关的分段内容。"
+        return f"知识库中未检索到与 '{query}' 相关的段落内容。"
 
     output_lines = [f"=== 知识库检索结果（关键词：{query}，共 {len(results)} 条）==="]
     for idx, item in enumerate(results, start=1):
-        chunk_id = item.get("chunk_id", "未知编号")
-        filename = item.get("filename") or item.get("doc_id", "未知文档")
+        paragraph_id = item.get("paragraph_id", "未知编号")
+        file_name = item.get("file_name") or f"资料 {item.get('material_id', '未知')}"
         title_path = " > ".join(item.get("title_path") or []) or "根目录"
         content = item.get("content", "").strip()
 
-        output_lines.append(f"\n[{idx}] 来源: {filename} | 章节: {title_path} (ID: {chunk_id})")
+        output_lines.append(f"\n[{idx}] 来源: {file_name} | 章节: {title_path} (段落ID: {paragraph_id})")
         output_lines.append(f"内容:\n{content}")
 
     return "\n".join(output_lines)
@@ -32,17 +32,17 @@ def search_knowledge_base(query: str) -> str:
 
 @tool
 def list_indexed_documents() -> str:
-    """列出当前知识库中已录入的所有文档列表及其统计信息。"""
+    """列出当前知识库中已录入的所有资料列表及其统计信息。"""
     store = DocStore()
     docs = store.list_documents()
 
     if not docs:
-        return "当前知识库中暂未录入任何文档。"
+        return "当前知识库中暂未录入任何资料。"
 
-    lines = [f"=== 知识库已收录文档列表（共 {len(docs)} 篇）==="]
+    lines = [f"=== 知识库已收录资料列表（共 {len(docs)} 篇）==="]
     for d in docs:
         lines.append(
-            f"- [{d.doc_id}] 文件名: {d.filename} | 类型: {d.doc_type} | 分段数: {d.total_chunks} | 总字符数: {d.char_count}"
+            f"- [{d.id}] 资料名: {d.title} | 文件: {d.file_name} | 状态: {d.status} | 段落数: {d.paragraph_count} | 总字数: {d.word_count}"
         )
     return "\n".join(lines)
 

@@ -1,51 +1,44 @@
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 
 
 @dataclass
 class TextChunk:
-    """分段数据结构"""
-    chunk_id: str                          # 全局唯一编号，如 doc_xxx#c0001
-    doc_id: str                            # 所属文档 ID
-    chunk_index: int                       # 文档内自增序号 (0, 1, 2...)
-    content: str                           # 分段文本内容
-    char_count: int                        # 字符数
-    start_char: int                        # 在原文中的起始字符偏移
-    end_char: int                          # 在原文中的结束字符偏移
-    title_path: List[str] = field(default_factory=list)  # 标题路径，如 ["第一章", "1.1 概述"]
-    metadata: Dict[str, Any] = field(default_factory=dict)  # 自定义元数据
+    """分块数据结构（对应 t_material_paragraph）"""
+    chunk_index: int                          # 段落序号（从 0 开始）
+    content: str                              # 段落文本内容
+    word_count: int                           # 段落字数
+    title_path: List[str] = field(default_factory=list)  # Markdown 标题面包屑
 
 
 @dataclass
 class Document:
-    """文档元数据模型"""
-    doc_id: str
-    filename: str
-    doc_type: str
-    char_count: int
-    total_chunks: int
+    """文档元数据模型（对应 t_material）"""
+    id: int                                   # 资料 ID
+    title: str                                # 资料名称
+    file_name: str                            # 原始文件名
+    word_count: int                           # 总字数
+    status: str                               # UPLOADED/EXTRACTING/READY/FAILED
+    paragraph_count: int                      # 段落数
     created_at: Optional[str] = None
-    updated_at: Optional[str] = None
 
 
 @dataclass
 class KnowledgePoint:
-    """知识点（考点）模型 —— 由提炼 agent 从文档分块中分析生成"""
-    point_id: str                          # 知识点唯一编号
-    title: str                             # 知识点标题（考点名）
-    content: str                           # 知识点详细描述
-    keywords: List[str] = field(default_factory=list)   # 关键词
-    source_doc_id: str = ""                # 来源文档
-    source_chunk_id: str = ""              # 来源分块
+    """知识点模型（对应 t_knowledge_point，扩展 content/keywords）"""
+    id: int = 0                               # 知识点 ID（入库前为 0）
+    material_id: int = 0                      # 所属资料 ID
+    name: str = ""                            # 知识点名称
+    content: str = ""                         # 知识点描述
+    keywords: List[str] = field(default_factory=list)  # 关键词
     created_at: Optional[str] = None
 
 
 @dataclass
 class Question:
-    """题库题目模型 —— 题目 + 答案，关联知识点"""
-    question_id: str                       # 题目唯一编号
-    question: str                          # 题干
-    answer: str                            # 答案
-    point_ids: List[str] = field(default_factory=list)   # 关联的知识点
-    source_doc_id: str = ""                # 来源文档（可选）
+    """题库题目模型（阶段4使用）"""
+    id: int = 0
+    question: str = ""
+    answer: str = ""
+    knowledge_point_id: int = 0               # 关联知识点
     created_at: Optional[str] = None

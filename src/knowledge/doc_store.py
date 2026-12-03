@@ -1,228 +1,124 @@
 import json
-import sqlite3
-from datetime import datetime
-from pathlib import Path
-from typing import List, Optional, Dict, Any, Union
+from typing import List, Dict
 
-from src.config import settings
+from sqlalchemy import delete, func, select
+
+from src.db import SessionLocal, init_db
+from src.db_models import Material, MaterialParagraph
 from src.knowledge.models import TextChunk, Document
 
 
 class DocStore:
-    """原始文档库存储管理器（raw_docs.db）：存放原始文档与分块。
+    """原始文档库存储（MySQL demo_ceshi.t_material + t_material_paragraph）"""
 
-    免向量化，支持关系与 FTS5 全文检索。
-    """
-
-    def __init__(self, db_path: Optional[Union[str, Path]] = None):
-        self.db_path = Path(db_path) if db_path else settings.raw_docs_db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_db()
-
-    def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
-
-    def _init_db(self):
-        """初始化表结构与全文索引"""
-        with self._get_connection() as conn:
-            conn.execute("""
-            CREATE TABLE IF NOT EXISTS documents (
-                doc_id TEXT PRIMARY KEY,
-                filename TEXT,
-                doc_type TEXT,
-                char_count INTEGER,
-                total_chunks INTEGER,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-            """)
-
-            conn.execute("""
-            CREATE TABLE IF NOT EXISTS chunks (
-                chunk_id TEXT PRIMARY KEY,
-                doc_id TEXT NOT NULL,
-                chunk_index INTEGER NOT NULL,
-                title_path TEXT,
-                content TEXT NOT NULL,
-                char_count INTEGER NOT NULL,
-                start_char INTEGER,
-                end_char INTEGER,
-                metadata TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE
-            );
-            """)
-
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON chunks(doc_id);")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_index ON chunks(doc_id, chunk_index);")
-
-            try:
-                conn.execute("""
-                CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-                    chunk_id UNINDEXED,
-                    doc_id UNINDEXED,
-                    content,
-                    title_path
-                );
-                """)
-            except sqlite3.OperationalError:
-                pass
-
-            conn.commit()
+    def __init__(self):
+        init_db()
+        self.session = SessionLocal()
 
     def save_document(
         self,
-        doc_id: str,
+        title: str,
+        file_name: str,
+        content: str,
         chunks: List[TextChunk],
-        filename: str = "",
-        doc_type: str = "text"
+        user_id: int = 1,
+        course_id: int = 1,
+        status: str = "READY",
     ) -> int:
-        """保存文档及其所有分段（事务写入，已存在则覆盖）"""
-        total_chars = sum(c.char_count for c in chunks)
-        now_str = datetime.now().isoformat()
+        """写入资料及其段落，返回 material_id（自增 ID）"""
+        word_count = sum(c.word_count for c in chunks)
 
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
+        material = Material(
+            user_id=user_id,
+            course_id=course_id,
+            title=title,
+            file_name=file_name,
+            word_count=word_count,
+            status=status,
+            content=content,
+        )
+        self.session.add(material)
+        self.session.flush()  # 先拿到自增 material.id
 
-            cursor.execute("""
-            INSERT INTO documents (doc_id, filename, doc_type, char_count, total_chunks, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(doc_id) DO UPDATE SET
-                filename = excluded.filename,
-                doc_type = excluded.doc_type,
-                char_count = excluded.char_count,
-                total_chunks = excluded.total_chunks,
-                updated_at = excluded.updated_at;
-            """, (doc_id, filename, doc_type, total_chars, len(chunks), now_str, now_str))
-
-            cursor.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
-            try:
-                cursor.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
-            except sqlite3.OperationalError:
-                pass
-
-            chunk_records = [
-                (
-                    c.chunk_id,
-                    c.doc_id,
-                    c.chunk_index,
-                    json.dumps(c.title_path, ensure_ascii=False),
-                    c.content,
-                    c.char_count,
-                    c.start_char,
-                    c.end_char,
-                    json.dumps(c.metadata, ensure_ascii=False),
-                    now_str
+        for c in chunks:
+            self.session.add(
+                MaterialParagraph(
+                    material_id=material.id,
+                    paragraph_index=c.chunk_index,
+                    content=c.content,
+                    word_count=c.word_count,
+                    title_path=json.dumps(c.title_path, ensure_ascii=False) if c.title_path else None,
                 )
-                for c in chunks
-            ]
-            cursor.executemany("""
-            INSERT INTO chunks (chunk_id, doc_id, chunk_index, title_path, content, char_count, start_char, end_char, metadata, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-            """, chunk_records)
+            )
 
-            try:
-                fts_records = [
-                    (c.chunk_id, c.doc_id, c.content, " > ".join(c.title_path))
-                    for c in chunks
-                ]
-                cursor.executemany("""
-                INSERT INTO chunks_fts (chunk_id, doc_id, content, title_path)
-                VALUES (?, ?, ?, ?);
-                """, fts_records)
-            except sqlite3.OperationalError:
-                pass
+        self.session.commit()
+        return material.id
 
-            conn.commit()
-
-        return len(chunks)
-
-    def get_chunks_by_doc(self, doc_id: str) -> List[Dict[str, Any]]:
-        """按文档 ID 获取所有分段（按 chunk_index 排序）"""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-            SELECT chunk_id, doc_id, chunk_index, title_path, content, char_count, start_char, end_char, metadata, created_at
-            FROM chunks
-            WHERE doc_id = ?
-            ORDER BY chunk_index ASC;
-            """, (doc_id,))
-            rows = cursor.fetchall()
+    def list_documents(self) -> List[Document]:
+        """列出所有资料"""
+        materials = self.session.execute(
+            select(Material).order_by(Material.id.desc())
+        ).scalars().all()
 
         result = []
-        for r in rows:
-            d = dict(r)
-            d["title_path"] = json.loads(d["title_path"]) if d["title_path"] else []
-            d["metadata"] = json.loads(d["metadata"]) if d["metadata"] else {}
+        for m in materials:
+            para_count = self.session.execute(
+                select(func.count(MaterialParagraph.id)).where(MaterialParagraph.material_id == m.id)
+            ).scalar() or 0
+            result.append(
+                Document(
+                    id=m.id,
+                    title=m.title or "",
+                    file_name=m.file_name or "",
+                    word_count=m.word_count or 0,
+                    status=m.status or "READY",
+                    paragraph_count=para_count,
+                    created_at=str(m.create_time) if m.create_time else None,
+                )
+            )
+        return result
+
+    def get_chunks_by_doc(self, material_id: int) -> List[Dict]:
+        """按资料 ID 获取所有段落"""
+        paras = self.session.execute(
+            select(MaterialParagraph)
+            .where(MaterialParagraph.material_id == material_id)
+            .order_by(MaterialParagraph.paragraph_index.asc())
+        ).scalars().all()
+        return [self._para_to_dict(p) for p in paras]
+
+    def search_chunks(self, keyword: str, limit: int = 5) -> List[Dict]:
+        """按关键词检索段落（关联资料名与文件名）"""
+        rows = self.session.execute(
+            select(MaterialParagraph, Material.file_name, Material.title)
+            .join(Material, MaterialParagraph.material_id == Material.id)
+            .where(MaterialParagraph.content.like(f"%{keyword}%"))
+            .order_by(MaterialParagraph.material_id, MaterialParagraph.paragraph_index)
+            .limit(limit)
+        ).all()
+
+        result = []
+        for para, file_name, title in rows:
+            d = self._para_to_dict(para)
+            d["file_name"] = file_name
+            d["title"] = title
             result.append(d)
         return result
 
-    def get_chunk(self, chunk_id: str) -> Optional[Dict[str, Any]]:
-        """按唯一 chunk_id 获取单个分段"""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT * FROM chunks WHERE chunk_id = ?", (chunk_id,))
-            row = cursor.fetchone()
-            if not row:
-                return None
-            d = dict(row)
-            d["title_path"] = json.loads(d["title_path"]) if d["title_path"] else []
-            d["metadata"] = json.loads(d["metadata"]) if d["metadata"] else {}
-            return d
+    def delete_document(self, material_id: int) -> bool:
+        """删除资料及其所有段落"""
+        self.session.execute(delete(MaterialParagraph).where(MaterialParagraph.material_id == material_id))
+        self.session.execute(delete(Material).where(Material.id == material_id))
+        self.session.commit()
+        return True
 
-    def search_chunks(self, keyword: str, limit: int = 5) -> List[Dict[str, Any]]:
-        """基于关键词的结构化匹配检索（支持标题、正文及文档信息关联）"""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-            SELECT c.*, d.filename
-            FROM chunks c
-            LEFT JOIN documents d ON c.doc_id = d.doc_id
-            WHERE c.content LIKE ? OR c.title_path LIKE ?
-            ORDER BY c.doc_id, c.chunk_index
-            LIMIT ?;
-            """, (f"%{keyword}%", f"%{keyword}%", limit))
-            rows = cursor.fetchall()
-
-        results = []
-        for r in rows:
-            d = dict(r)
-            d["title_path"] = json.loads(d["title_path"]) if d["title_path"] else []
-            d["metadata"] = json.loads(d["metadata"]) if d["metadata"] else {}
-            results.append(d)
-        return results
-
-    def list_documents(self) -> List[Document]:
-        """获取所有已录入文档列表"""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT * FROM documents ORDER BY created_at DESC;")
-            rows = cursor.fetchall()
-            return [
-                Document(
-                    doc_id=r["doc_id"],
-                    filename=r["filename"] or "",
-                    doc_type=r["doc_type"] or "text",
-                    char_count=r["char_count"] or 0,
-                    total_chunks=r["total_chunks"] or 0,
-                    created_at=r["created_at"],
-                    updated_at=r["updated_at"],
-                )
-                for r in rows
-            ]
-
-    def delete_document(self, doc_id: str) -> bool:
-        """删除文档及其级联的所有分片"""
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
-            cursor.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
-            try:
-                cursor.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
-            except sqlite3.OperationalError:
-                pass
-            conn.commit()
-            return cursor.rowcount > 0
+    @staticmethod
+    def _para_to_dict(p: MaterialParagraph) -> Dict:
+        return {
+            "paragraph_id": p.id,
+            "material_id": p.material_id,
+            "paragraph_index": p.paragraph_index,
+            "content": p.content,
+            "word_count": p.word_count,
+            "title_path": json.loads(p.title_path) if p.title_path else [],
+        }

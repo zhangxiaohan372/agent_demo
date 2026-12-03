@@ -1,8 +1,8 @@
 # Agent Demo - 智能知识库与 LangGraph Agent
 
-本项目是一个基于 **Python 3.13**、**uv**、**LangGraph**、**FastAPI** 与 **SQLite** 的模块化智能体与文档检索系统。
+本项目是一个基于 **Python 3.13**、**uv**、**LangGraph**、**FastAPI** 与 **MySQL（SQLAlchemy）** 的模块化智能体与文档检索系统。
 
-经过全新重构，项目遵循清晰的模块化架构，将 **多格式文档（Markdown/PDF/DOCX）解析与智能切分**、**原始文档与知识点双库存储（免向量化依赖）**、**LangGraph ReAct 智能体（自动调用知识库工具）** 以及 **FastAPI Web 服务** 进行了深度整合。
+经过全新重构，项目遵循清晰的模块化架构，将 **多格式文档（Markdown/PDF/DOCX）解析与智能切分**、**对齐 demo_ceshi 的 MySQL 表存储（免向量化依赖）**、**LangGraph ReAct 智能体（自动调用知识库工具）** 以及 **FastAPI Web 服务** 进行了深度整合。
 
 ---
 
@@ -13,6 +13,8 @@ agent_demo/
 ├── src/                               # 核心源码包
 │   ├── config.py                      # 全局环境与配置中心（加载 .env，集中路径与参数）
 │   ├── llm.py                         # 共享 LLM 客户端（OpenAI 兼容模型工厂）
+│   ├── db.py                          # SQLAlchemy 引擎 / 会话 / 初始化
+│   ├── db_models.py                   # MySQL ORM 模型（对齐 demo_ceshi 表）
 │   │
 │   ├── agents/                        # 多智能体目录（每个 agent 一个子包）
 │   │   └── qa_agent/                  # 知识库问答智能体
@@ -22,10 +24,10 @@ agent_demo/
 │   │
 │   ├── knowledge/                     # 文档处理与存储模块（纯程序化，免 Embedding）
 │   │   ├── loaders/                   # 多格式文档加载器（markdown / pdf / docx）
-│   │   ├── chunker.py                 # 分块器（标题层级感知、滑动窗口、唯一编号）
+│   │   ├── chunker.py                 # 分块器（标题层级感知、滑动窗口）
 │   │   ├── models.py                  # TextChunk / Document / KnowledgePoint / Question
-│   │   ├── doc_store.py               # 原始文档库（raw_docs.db：documents + chunks）
-│   │   └── point_store.py             # 知识点库（knowledge_points.db：知识点 + 题库）
+│   │   ├── doc_store.py               # 原始文档库（t_material + t_material_paragraph）
+│   │   └── point_store.py             # 知识点库（t_knowledge_point，扩展 content/keywords）
 │   │
 │   └── api/                           # FastAPI Web 接口服务
 │       ├── app.py                     # 应用工厂与 CORS 中间件配置
@@ -38,13 +40,9 @@ agent_demo/
 │   └── sample_data/                   # 示例测试数据
 │       └── system_architecture.md     # 样例 Markdown 技术文档
 │
-├── data/                              # 数据库统一存储目录（自动创建，git 已忽略）
-│   ├── raw_docs.db                    # 原始文档库（文档 + 分块）
-│   └── knowledge_points.db            # 知识点库（知识点 + 题库）
-│
 ├── server.py                          # Web API 服务启动入口
 ├── pyproject.toml                     # 项目依赖与 Python 版本定义
-├── .env.example                       # 环境变量配置模板
+├── .env.example                       # 环境变量配置模板（含 MySQL 连接）
 └── README.md                          # 项目使用说明
 ```
 
@@ -56,10 +54,10 @@ agent_demo/
    - 支持 Markdown / PDF / DOCX 文档加载为纯文本。
    - 智能识别 Markdown 标题层级（H1~H6），构建面包屑标题路径（如 `["架构指南", "2.1 切分器"]`）。
    - 保护 ` ``` ` 代码块内的注释（不误判为 Markdown 标题）。
-   - 为每个文本切片生成 `doc_xxx#c0001` 全局唯一编号，精确记录原文字符偏移区间，便于引用溯源。
-2. **轻量高效，免向量化依赖**：
-   - 原始文档库（raw_docs.db）与知识点库（knowledge_points.db）物理分离。
-   - 采用原生 SQLite + FTS5 全文索引 / 关键词匹配进行高效存储与检索，无需沉重的 Embedding 模型部署与冷启动。
+   - 段落对齐 `t_material_paragraph`，用自增 ID + `paragraph_index` 精确定位。
+2. **MySQL 存储，对齐 demo_ceshi 表**：
+   - 复用 `demo_ceshi` 库（`t_material`、`t_material_paragraph`、`t_knowledge_point`），与 Java 项目共享数据。
+   - 采用 SQLAlchemy + 关键词匹配进行高效存储与检索，无需沉重的 Embedding 模型部署与冷启动。
 3. **LangGraph 智能体与工具协同**：
    - 智能体通过 ReAct 模式自主决策是否需要调用 `search_knowledge_base` 工具检索事实依据。
    - 接入真实 LLM：在 `.env` 中配置 `OPENAI_API_KEY` 后即可驱动模型自主推理并调用知识库工具。

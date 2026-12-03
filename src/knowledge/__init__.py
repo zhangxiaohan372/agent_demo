@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
@@ -10,30 +11,33 @@ from src.knowledge.point_store import PointStore
 
 def process_and_store(
     input_source: Union[str, Path],
-    db_path: Optional[Union[str, Path]] = None,
+    user_id: int = 1,
+    course_id: int = 1,
     max_chunk_size: Optional[int] = None,
     chunk_overlap: Optional[int] = None,
-    doc_id: Optional[str] = None,
-) -> Tuple[str, int]:
+) -> Tuple[int, int]:
     """一键执行便捷函数（纯程序化，无需 agent）：
     1. 按扩展名加载文档（.md/.pdf/.docx/.txt 等）为纯文本
-    2. 智能切分与规范编号
-    3. 存入原始文档库（raw_docs.db）
+    2. 智能切分
+    3. 存入 MySQL t_material + t_material_paragraph，返回 (material_id, 段落数)
     """
     content, doc_type, filename = load_document(input_source)
 
     chunker = Chunker(max_chunk_size=max_chunk_size, chunk_overlap=chunk_overlap)
-    final_doc_id, chunks = chunker.chunk(
+    chunks = chunker.chunk(content=content, doc_type=doc_type, filename=filename)
+
+    title = os.path.splitext(filename)[0] or filename
+    store = DocStore()
+    material_id = store.save_document(
+        title=title,
+        file_name=filename,
         content=content,
-        doc_id=doc_id,
-        doc_type=doc_type,
-        filename=filename,
+        chunks=chunks,
+        user_id=user_id,
+        course_id=course_id,
     )
 
-    store = DocStore(db_path=db_path)
-    count = store.save_document(doc_id=final_doc_id, chunks=chunks, filename=filename, doc_type=doc_type)
-
-    return final_doc_id, count
+    return material_id, len(chunks)
 
 
 __all__ = [

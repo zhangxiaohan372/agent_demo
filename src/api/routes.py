@@ -1,3 +1,4 @@
+import os
 from typing import List
 from fastapi import APIRouter, HTTPException
 from langchain_core.messages import HumanMessage
@@ -29,8 +30,8 @@ def health_check():
         "status": "healthy",
         "llm_ready": is_llm_ready(),
         "model_name": settings.openai_model_name,
-        "raw_docs_db_path": str(settings.raw_docs_db_path),
-        "knowledge_points_db_path": str(settings.knowledge_points_db_path),
+        "database": settings.db_name,
+        "db_host": f"{settings.db_host}:{settings.db_port}",
         "indexed_documents_count": len(docs),
     }
 
@@ -99,33 +100,34 @@ def upload_document(req: DocumentUploadRequest):
         doc_type = "markdown" if filename.lower().endswith((".md", ".markdown")) else "text"
 
     chunker = Chunker()
-    store = DocStore()
-
-    doc_id, chunks = chunker.chunk(
+    chunks = chunker.chunk(
         content=req.content,
         filename=filename,
         doc_type=doc_type,
-        extra_metadata=req.extra_metadata,
     )
 
     if not chunks:
         raise HTTPException(status_code=400, detail="文档内容为空或无法提取有效分段")
 
-    count = store.save_document(
-        doc_id=doc_id,
+    store = DocStore()
+    title = os.path.splitext(filename)[0] or filename
+    material_id = store.save_document(
+        title=title,
+        file_name=filename,
+        content=req.content,
         chunks=chunks,
-        filename=filename,
-        doc_type=doc_type,
+        user_id=req.user_id,
+        course_id=req.course_id,
     )
 
-    total_chars = sum(c.char_count for c in chunks)
+    word_count = sum(c.word_count for c in chunks)
 
     return DocumentUploadResponse(
-        doc_id=doc_id,
+        material_id=material_id,
         filename=filename,
-        chunk_count=count,
-        char_count=total_chars,
-        message=f"成功将文档切分为 {count} 个规范分片并存入数据库",
+        paragraph_count=len(chunks),
+        word_count=word_count,
+        message=f"成功将文档切分为 {len(chunks)} 个段落并存入数据库",
     )
 
 
@@ -136,11 +138,12 @@ def list_documents():
     docs = store.list_documents()
     return [
         DocumentItemResponse(
-            doc_id=d.doc_id,
-            filename=d.filename,
-            doc_type=d.doc_type,
-            total_chunks=d.total_chunks,
-            char_count=d.char_count,
+            id=d.id,
+            title=d.title,
+            file_name=d.file_name,
+            word_count=d.word_count,
+            status=d.status,
+            paragraph_count=d.paragraph_count,
             created_at=d.created_at,
         )
         for d in docs
@@ -155,14 +158,12 @@ def search_knowledge(req: SearchRequest):
 
     items = [
         ChunkItemResponse(
-            chunk_id=r["chunk_id"],
-            doc_id=r["doc_id"],
-            chunk_index=r["chunk_index"],
+            paragraph_id=r["paragraph_id"],
+            material_id=r["material_id"],
+            paragraph_index=r["paragraph_index"],
             title_path=r["title_path"],
             content=r["content"],
-            char_count=r["char_count"],
-            start_char=r["start_char"],
-            end_char=r["end_char"],
+            word_count=r["word_count"],
         )
         for r in raw_results
     ]

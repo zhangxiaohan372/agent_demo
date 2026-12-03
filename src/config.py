@@ -16,9 +16,13 @@ class Settings:
     # 基础目录
     base_dir: Path = BASE_DIR
     data_dir: Path = DATA_DIR
-    # 两个物理独立的数据库：原始文档库 与 知识点库
-    raw_docs_db_path: Path = DATA_DIR / "raw_docs.db"
-    knowledge_points_db_path: Path = DATA_DIR / "knowledge_points.db"
+
+    # MySQL 数据库配置（复用 demo_ceshi 库，与 Java 项目共享）
+    db_host: str = os.getenv("DB_HOST", "localhost")
+    db_port: int = int(os.getenv("DB_PORT", "3306"))
+    db_user: str = os.getenv("DB_USER", "root")
+    db_password: str = os.getenv("DB_PASSWORD", "123456")
+    db_name: str = os.getenv("DB_NAME", "demo_ceshi")
 
     # 大模型相关配置
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
@@ -38,6 +42,14 @@ class Settings:
     def has_openai_key(self) -> bool:
         """是否配置了有效的 OpenAI API Key"""
         return bool(self.openai_api_key and not self.openai_api_key.startswith("your-"))
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        """SQLAlchemy 连接串（MySQL + pymysql 驱动）"""
+        return (
+            f"mysql+pymysql://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
+        )
 
 
 # 全局单例配置
