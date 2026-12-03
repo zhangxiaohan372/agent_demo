@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage
 
 from src.config import settings
 from src.agents.qa_agent import build_graph, AgentState
-from src.llm import is_llm_ready
+from src.llm import is_llm_ready, extract_message_text
 from src.knowledge import Chunker, DocStore
 from src.api.schemas import (
     ChatRequest,
@@ -29,7 +29,8 @@ def health_check():
     return {
         "status": "healthy",
         "llm_ready": is_llm_ready(),
-        "model_name": settings.openai_model_name,
+        "llm_provider": settings.active_llm_provider,
+        "model_name": settings.active_model_name,
         "database": settings.db_name,
         "db_host": f"{settings.db_host}:{settings.db_port}",
         "indexed_documents_count": len(docs),
@@ -57,7 +58,7 @@ def chat_with_agent(req: ChatRequest):
         raise HTTPException(status_code=500, detail=f"Agent 执行失败: {str(e)}")
 
     last_msg = result["messages"][-1]
-    reply_text = last_msg.content if hasattr(last_msg, "content") else str(last_msg)
+    reply_text = extract_message_text(last_msg)
 
     return ChatResponse(
         reply=reply_text,
@@ -78,9 +79,7 @@ def legacy_run(req: dict):
         "extra_info": {},
     }
     result = app.invoke(initial_input)
-    messages_out = [
-        m.content if hasattr(m, "content") else str(m) for m in result["messages"]
-    ]
+    messages_out = [extract_message_text(m) for m in result["messages"]]
     return {
         "messages": messages_out,
         "count": result.get("count", 0),

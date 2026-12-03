@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from dataclasses import dataclass
 from dotenv import load_dotenv
+from sqlalchemy.engine import URL
 
 # 加载 .env 环境变量
 load_dotenv()
@@ -24,7 +25,10 @@ class Settings:
     db_password: str = os.getenv("DB_PASSWORD", "123456")
     db_name: str = os.getenv("DB_NAME", "demo_ceshi")
 
-    # 大模型相关配置
+    # 大模型相关配置（优先使用 Gemini，其次使用 OpenAI 兼容接口）
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+    gemini_model_name: str = os.getenv("GEMINI_MODEL_NAME", "gemini-4-hydrogen")
+
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     openai_base_url: str = os.getenv("OPENAI_BASE_URL", "")
     openai_model_name: str = os.getenv("OPENAI_MODEL_NAME", "gpt-4o-mini")
@@ -39,16 +43,47 @@ class Settings:
     server_port: int = int(os.getenv("SERVER_PORT", "8000"))
 
     @property
+    def has_gemini_key(self) -> bool:
+        """是否配置了有效的 Gemini API Key"""
+        return bool(self.gemini_api_key and not self.gemini_api_key.startswith("your-"))
+
+    @property
     def has_openai_key(self) -> bool:
         """是否配置了有效的 OpenAI API Key"""
         return bool(self.openai_api_key and not self.openai_api_key.startswith("your-"))
 
     @property
-    def sqlalchemy_url(self) -> str:
-        """SQLAlchemy 连接串（MySQL + pymysql 驱动）"""
-        return (
-            f"mysql+pymysql://{self.db_user}:{self.db_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
+    def has_llm_key(self) -> bool:
+        """是否配置了任意可用的大模型 API Key"""
+        return self.has_gemini_key or self.has_openai_key
+
+    @property
+    def active_llm_provider(self) -> str:
+        """当前生效的大模型提供方"""
+        if self.has_gemini_key:
+            return "gemini"
+        if self.has_openai_key:
+            return "openai"
+        return "none"
+
+    @property
+    def active_model_name(self) -> str:
+        """当前生效的模型名称"""
+        if self.has_gemini_key:
+            return self.gemini_model_name
+        return self.openai_model_name
+
+    @property
+    def sqlalchemy_url(self) -> URL:
+        """SQLAlchemy 连接串（MySQL + pymysql 驱动，自动转义用户名/密码中的特殊字符）"""
+        return URL.create(
+            drivername="mysql+pymysql",
+            username=self.db_user,
+            password=self.db_password,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+            query={"charset": "utf8mb4"},
         )
 
 

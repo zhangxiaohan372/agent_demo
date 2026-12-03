@@ -1,6 +1,7 @@
 from langchain_core.messages import HumanMessage
 from src.agents.qa_agent import build_graph, AgentState
-from src.llm import is_llm_ready
+from src.config import settings
+from src.llm import is_llm_ready, extract_message_text
 
 
 def run():
@@ -9,11 +10,14 @@ def run():
     print("=" * 65)
 
     if not is_llm_ready():
-        print("🟡 未检测到 OPENAI_API_KEY，无法运行真实大模型 Agent。")
-        print("💡 请先在根目录 .env 中配置 OPENAI_API_KEY（以及可选的 OPENAI_BASE_URL、OPENAI_MODEL_NAME）。")
+        print("🟡 未检测到 GEMINI_API_KEY 或 OPENAI_API_KEY，无法运行真实大模型 Agent。")
+        print("💡 请先在根目录 .env 中配置 GEMINI_API_KEY 或 OPENAI_API_KEY。")
         return
 
-    print("🟢 已检测到 OPENAI_API_KEY，将以真实大模型模式 (ReAct + 工具调用) 运行！")
+    print(
+        f"🟢 已检测到 {settings.active_llm_provider.upper()} API Key"
+        f"（模型: {settings.active_model_name}），将以真实大模型模式 (ReAct + 工具调用) 运行！"
+    )
 
     app = build_graph()
 
@@ -31,7 +35,7 @@ def run():
 
     print("\n" + "-" * 40 + " Agent 输出 " + "-" * 40)
     last_msg = result["messages"][-1]
-    reply = last_msg.content if hasattr(last_msg, "content") else str(last_msg)
+    reply = extract_message_text(last_msg)
     print(reply)
     print("-" * 90)
     print(f"📊 流程总流转步数: {result.get('count', 0)}, 总消息记录数: {len(result['messages'])}")
