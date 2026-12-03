@@ -20,8 +20,8 @@ class DocumentUploadRequest(BaseModel):
     content: str = Field(..., description="文档文本内容（支持 Markdown 或纯文本）")
     filename: Optional[str] = Field("uploaded_document.md", description="文件名（用于格式推断与显示）")
     doc_type: Optional[str] = Field("auto", description="文档类型：auto, markdown, text")
-    user_id: Optional[int] = Field(1, description="所属学员 ID")
-    course_id: Optional[int] = Field(1, description="所属课程 ID")
+    user_id: int = Field(1, description="所属学员 ID")
+    course_id: int = Field(1, description="所属课程 ID")
 
 
 class DocumentUploadResponse(BaseModel):

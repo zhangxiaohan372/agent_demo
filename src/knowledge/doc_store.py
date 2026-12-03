@@ -13,7 +13,6 @@ class DocStore:
 
     def __init__(self):
         init_db()
-        self.session = SessionLocal()
 
     def save_document(
         self,
@@ -28,89 +27,93 @@ class DocStore:
         """写入资料及其段落，返回 material_id（自增 ID）"""
         word_count = sum(c.word_count for c in chunks)
 
-        material = Material(
-            user_id=user_id,
-            course_id=course_id,
-            title=title,
-            file_name=file_name,
-            word_count=word_count,
-            status=status,
-            content=content,
-        )
-        self.session.add(material)
-        self.session.flush()  # 先拿到自增 material.id
-
-        for c in chunks:
-            self.session.add(
-                MaterialParagraph(
-                    material_id=material.id,
-                    paragraph_index=c.chunk_index,
-                    content=c.content,
-                    word_count=c.word_count,
-                    title_path=json.dumps(c.title_path, ensure_ascii=False) if c.title_path else None,
-                )
+        with SessionLocal.begin() as session:
+            material = Material(
+                user_id=user_id,
+                course_id=course_id,
+                title=title,
+                file_name=file_name,
+                word_count=word_count,
+                status=status,
+                content=content,
             )
+            session.add(material)
+            session.flush()  # 先拿到自增 material.id
+            material_id = material.id
 
-        self.session.commit()
-        return material.id
+            for c in chunks:
+                session.add(
+                    MaterialParagraph(
+                        material_id=material_id,
+                        paragraph_index=c.chunk_index,
+                        content=c.content,
+                        word_count=c.word_count,
+                        title_path=json.dumps(c.title_path, ensure_ascii=False) if c.title_path else None,
+                    )
+                )
+
+        return material_id
 
     def list_documents(self) -> List[Document]:
         """列出所有资料"""
-        materials = self.session.execute(
-            select(Material).order_by(Material.id.desc())
-        ).scalars().all()
+        with SessionLocal() as session:
+            materials = session.execute(
+                select(Material).order_by(Material.id.desc())
+            ).scalars().all()
 
-        result = []
-        for m in materials:
-            para_count = self.session.execute(
-                select(func.count(MaterialParagraph.id)).where(MaterialParagraph.material_id == m.id)
-            ).scalar() or 0
-            result.append(
-                Document(
-                    id=m.id,
-                    title=m.title or "",
-                    file_name=m.file_name or "",
-                    word_count=m.word_count or 0,
-                    status=m.status or "READY",
-                    paragraph_count=para_count,
-                    created_at=str(m.create_time) if m.create_time else None,
+            result = []
+            for m in materials:
+                para_count = session.execute(
+                    select(func.count(MaterialParagraph.id)).where(MaterialParagraph.material_id == m.id)
+                ).scalar() or 0
+                result.append(
+                    Document(
+                        id=m.id,
+                        title=m.title or "",
+                        file_name=m.file_name or "",
+                        word_count=m.word_count or 0,
+                        status=m.status or "READY",
+                        paragraph_count=para_count,
+                        created_at=str(m.create_time) if m.create_time else None,
+                    )
                 )
-            )
-        return result
+            return result
 
     def get_chunks_by_doc(self, material_id: int) -> List[Dict]:
         """按资料 ID 获取所有段落"""
-        paras = self.session.execute(
-            select(MaterialParagraph)
-            .where(MaterialParagraph.material_id == material_id)
-            .order_by(MaterialParagraph.paragraph_index.asc())
-        ).scalars().all()
-        return [self._para_to_dict(p) for p in paras]
+        with SessionLocal() as session:
+            paras = session.execute(
+                select(MaterialParagraph)
+                .where(MaterialParagraph.material_id == material_id)
+                .order_by(MaterialParagraph.paragraph_index.asc())
+            ).scalars().all()
+            return [self._para_to_dict(p) for p in paras]
 
     def search_chunks(self, keyword: str, limit: int = 5) -> List[Dict]:
         """按关键词检索段落（关联资料名与文件名）"""
-        rows = self.session.execute(
-            select(MaterialParagraph, Material.file_name, Material.title)
-            .join(Material, MaterialParagraph.material_id == Material.id)
-            .where(MaterialParagraph.content.like(f"%{keyword}%"))
-            .order_by(MaterialParagraph.material_id, MaterialParagraph.paragraph_index)
-            .limit(limit)
-        ).all()
+        with SessionLocal() as session:
+            rows = session.execute(
+                select(MaterialParagraph, Material.file_name, Material.title)
+                .join(Material, MaterialParagraph.material_id == Material.id)
+                .where(MaterialParagraph.content.like(f"%{keyword}%"))
+                .order_by(MaterialParagraph.material_id, MaterialParagraph.paragraph_index)
+                .limit(limit)
+            ).all()
 
-        result = []
-        for para, file_name, title in rows:
-            d = self._para_to_dict(para)
-            d["file_name"] = file_name
-            d["title"] = title
-            result.append(d)
-        return result
+            result = []
+            for para, file_name, title in rows:
+                d = self._para_to_dict(para)
+                d["file_name"] = file_name
+                d["title"] = title
+                result.append(d)
+            return result
 
     def delete_document(self, material_id: int) -> bool:
         """删除资料及其所有段落"""
-        self.session.execute(delete(MaterialParagraph).where(MaterialParagraph.material_id == material_id))
-        self.session.execute(delete(Material).where(Material.id == material_id))
-        self.session.commit()
-        return True
+        with SessionLocal.begin() as session:
+            session.execute(delete(MaterialParagraph).where(MaterialParagraph.material_id == material_id))
+            res = session.execute(delete(Material).where(Material.id == material_id))
+            return (res.rowcount or 0) > 0
 
     @staticmethod
     def _para_to_dict(p: MaterialParagraph) -> Dict:
