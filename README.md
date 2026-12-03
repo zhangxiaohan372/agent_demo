@@ -2,7 +2,7 @@
 
 本项目是一个基于 **Python 3.13**、**uv**、**LangGraph**、**FastAPI** 与 **SQLite** 的模块化智能体与文档检索系统。
 
-经过全新重构，项目遵循清晰的模块化架构，将 **Markdown/纯文本智能切分与规范编号**、**SQLite 结构化存储（免向量化依赖）**、**LangGraph ReAct 智能体（自动调用知识库工具）** 以及 **FastAPI Web 服务** 进行了深度整合。
+经过全新重构，项目遵循清晰的模块化架构，将 **多格式文档（Markdown/PDF/DOCX）解析与智能切分**、**原始文档与知识点双库存储（免向量化依赖）**、**LangGraph ReAct 智能体（自动调用知识库工具）** 以及 **FastAPI Web 服务** 进行了深度整合。
 
 ---
 
@@ -12,17 +12,20 @@
 agent_demo/
 ├── src/                               # 核心源码包
 │   ├── config.py                      # 全局环境与配置中心（加载 .env，集中路径与参数）
+│   ├── llm.py                         # 共享 LLM 客户端（OpenAI 兼容模型工厂）
 │   │
-│   ├── knowledge/                     # 知识库与文档解析模块（免 Embedding 依赖）
-│   │   ├── models.py                  # TextChunk 与 Document 数据结构
-│   │   ├── parser.py                  # Markdown 结构化切分器（代码块保护、标题层级树）
-│   │   └── store.py                   # SQLite 持久化管理（事务、级联删除、全文/关键词检索）
+│   ├── agents/                        # 多智能体目录（每个 agent 一个子包）
+│   │   └── qa_agent/                  # 知识库问答智能体
+│   │       ├── graph.py               # LangGraph ReAct 工作流（agent ↔ tools 循环）
+│   │       ├── state.py               # AgentState 状态定义（消息增量追加、计数器）
+│   │       └── tools.py               # 知识库检索与文档列表工具集
 │   │
-│   ├── agent/                         # LangGraph 智能体工作流模块
-│   │   ├── llm.py                     # OpenAI 兼容模型客户端工厂
-│   │   ├── state.py                   # AgentState 状态定义（消息增量追加、计数器）
-│   │   ├── tools.py                   # Agent 知识库检索与文档列表工具集
-│   │   └── graph.py                   # 工作流图构建（真实 LLM ReAct + 工具调用）
+│   ├── knowledge/                     # 文档处理与存储模块（纯程序化，免 Embedding）
+│   │   ├── loaders/                   # 多格式文档加载器（markdown / pdf / docx）
+│   │   ├── chunker.py                 # 分块器（标题层级感知、滑动窗口、唯一编号）
+│   │   ├── models.py                  # TextChunk / Document / KnowledgePoint / Question
+│   │   ├── doc_store.py               # 原始文档库（raw_docs.db：documents + chunks）
+│   │   └── point_store.py             # 知识点库（knowledge_points.db：知识点 + 题库）
 │   │
 │   └── api/                           # FastAPI Web 接口服务
 │       ├── app.py                     # 应用工厂与 CORS 中间件配置
@@ -30,15 +33,15 @@ agent_demo/
 │       └── routes.py                  # 路由定义（/agent/chat, /knowledge/*, /health）
 │
 ├── examples/                          # 示例与独立运行脚本
-│   ├── demo_knowledge.py              # 文档解析、编号与入库测试演示
+│   ├── demo_knowledge.py              # 文档加载、切分与入库测试演示
 │   ├── demo_agent.py                  # 智能体命令行交互演示
 │   └── sample_data/                   # 示例测试数据
 │       └── system_architecture.md     # 样例 Markdown 技术文档
 │
 ├── data/                              # 数据库统一存储目录（自动创建，git 已忽略）
-│   └── knowledge_base.db
+│   ├── raw_docs.db                    # 原始文档库（文档 + 分块）
+│   └── knowledge_points.db            # 知识点库（知识点 + 题库）
 │
-├── main.py                            # 统一 CLI 控制台入口（自检、单模块运行、服务启动）
 ├── server.py                          # Web API 服务启动入口
 ├── pyproject.toml                     # 项目依赖与 Python 版本定义
 ├── .env.example                       # 环境变量配置模板
@@ -49,11 +52,13 @@ agent_demo/
 
 ## 🌟 核心特性
 
-1. **结构化文档切分与唯一编号**：
+1. **多格式文档解析与结构化切分**：
+   - 支持 Markdown / PDF / DOCX 文档加载为纯文本。
    - 智能识别 Markdown 标题层级（H1~H6），构建面包屑标题路径（如 `["架构指南", "2.1 切分器"]`）。
    - 保护 ` ``` ` 代码块内的注释（不误判为 Markdown 标题）。
    - 为每个文本切片生成 `doc_xxx#c0001` 全局唯一编号，精确记录原文字符偏移区间，便于引用溯源。
 2. **轻量高效，免向量化依赖**：
+   - 原始文档库（raw_docs.db）与知识点库（knowledge_points.db）物理分离。
    - 采用原生 SQLite + FTS5 全文索引 / 关键词匹配进行高效存储与检索，无需沉重的 Embedding 模型部署与冷启动。
 3. **LangGraph 智能体与工具协同**：
    - 智能体通过 ReAct 模式自主决策是否需要调用 `search_knowledge_base` 工具检索事实依据。
@@ -65,26 +70,28 @@ agent_demo/
 
 ## 🚀 快速上手
 
-### 1. 一键全流程自检演示
-在根目录下直接执行：
+### 1. 全流程自检演示
+在根目录下依次执行：
 ```powershell
-uv run python main.py
+# 示例 Markdown 文档解析切分 -> 存入 SQLite -> 检索测试
+uv run python -m examples.demo_knowledge
+
+# 触发 LangGraph Agent 问答
+uv run python -m examples.demo_agent
 ```
-> 将自动完成示例 Markdown 文档解析切分 -> 存入 SQLite -> 检索测试 -> 触发 LangGraph Agent 问答全流程！
+> 两步将完成文档解析入库与检索，并触发 LangGraph Agent 问答全流程！
 
 ### 2. 单独运行各模块演示
 ```powershell
 # 仅运行文档解析分段与知识库入库演示
-uv run python main.py --knowledge
+uv run python -m examples.demo_knowledge
 
 # 仅运行 LangGraph 智能体交互演示
-uv run python main.py --agent
+uv run python -m examples.demo_agent
 ```
 
 ### 3. 启动 Web API 服务
 ```powershell
-uv run python main.py --server
-# 或
 uv run python server.py
 # 或使用 uvicorn
 uv run uvicorn server:app --reload --port 8000
@@ -108,7 +115,7 @@ uv run uvicorn server:app --reload --port 8000
    OPENAI_BASE_URL="https://api.openai.com/v1"   # 选用中转或第三方兼容 API 时填写
    OPENAI_MODEL_NAME="gpt-4o-mini"
    ```
-3. 重新运行 `uv run python main.py --agent`，Agent 将自动切换为真实模型进行推理并调用知识库。
+3. 重新运行 `uv run python -m examples.demo_agent`，Agent 将自动切换为真实模型进行推理并调用知识库。
 
 ---
 

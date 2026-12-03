@@ -8,16 +8,14 @@ from src.config import settings
 from src.knowledge.models import TextChunk, Document
 
 
-class KnowledgeStore:
-    """SQLite 结构化知识库存储管理器（免向量化，支持关系与全文检索）"""
+class DocStore:
+    """原始文档库存储管理器（raw_docs.db）：存放原始文档与分块。
+
+    免向量化，支持关系与 FTS5 全文检索。
+    """
 
     def __init__(self, db_path: Optional[Union[str, Path]] = None):
-        if db_path is None:
-            self.db_path = settings.default_db_path
-        else:
-            self.db_path = Path(db_path)
-
-        # 确保数据库所在目录存在
+        self.db_path = Path(db_path) if db_path else settings.raw_docs_db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
@@ -30,7 +28,6 @@ class KnowledgeStore:
     def _init_db(self):
         """初始化表结构与全文索引"""
         with self._get_connection() as conn:
-            # 1. 文档主表
             conn.execute("""
             CREATE TABLE IF NOT EXISTS documents (
                 doc_id TEXT PRIMARY KEY,
@@ -43,7 +40,6 @@ class KnowledgeStore:
             );
             """)
 
-            # 2. 分段数据表
             conn.execute("""
             CREATE TABLE IF NOT EXISTS chunks (
                 chunk_id TEXT PRIMARY KEY,
@@ -60,11 +56,9 @@ class KnowledgeStore:
             );
             """)
 
-            # 3. 索引
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON chunks(doc_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_index ON chunks(doc_id, chunk_index);")
 
-            # 4. 可选：SQLite FTS5 全文搜索虚表
             try:
                 conn.execute("""
                 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
@@ -86,14 +80,13 @@ class KnowledgeStore:
         filename: str = "",
         doc_type: str = "text"
     ) -> int:
-        """保存文档及其所有分段到 SQLite（事务写入，已存在则覆盖）"""
+        """保存文档及其所有分段（事务写入，已存在则覆盖）"""
         total_chars = sum(c.char_count for c in chunks)
         now_str = datetime.now().isoformat()
 
         with self._get_connection() as conn:
             cursor = conn.cursor()
 
-            # 1. 写入/更新文档元数据
             cursor.execute("""
             INSERT INTO documents (doc_id, filename, doc_type, char_count, total_chunks, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -105,14 +98,12 @@ class KnowledgeStore:
                 updated_at = excluded.updated_at;
             """, (doc_id, filename, doc_type, total_chars, len(chunks), now_str, now_str))
 
-            # 2. 清理旧 chunks
             cursor.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
             try:
                 cursor.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
             except sqlite3.OperationalError:
                 pass
 
-            # 3. 批量插入新分段
             chunk_records = [
                 (
                     c.chunk_id,
@@ -128,21 +119,14 @@ class KnowledgeStore:
                 )
                 for c in chunks
             ]
-
             cursor.executemany("""
             INSERT INTO chunks (chunk_id, doc_id, chunk_index, title_path, content, char_count, start_char, end_char, metadata, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, chunk_records)
 
-            # 4. 同步至 FTS5 全文索引
             try:
                 fts_records = [
-                    (
-                        c.chunk_id,
-                        c.doc_id,
-                        c.content,
-                        " > ".join(c.title_path)
-                    )
+                    (c.chunk_id, c.doc_id, c.content, " > ".join(c.title_path))
                     for c in chunks
                 ]
                 cursor.executemany("""
@@ -194,7 +178,7 @@ class KnowledgeStore:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-            SELECT c.*, d.filename 
+            SELECT c.*, d.filename
             FROM chunks c
             LEFT JOIN documents d ON c.doc_id = d.doc_id
             WHERE c.content LIKE ? OR c.title_path LIKE ?

@@ -16,7 +16,9 @@ class Settings:
     # 基础目录
     base_dir: Path = BASE_DIR
     data_dir: Path = DATA_DIR
-    default_db_path: Path = DATA_DIR / "knowledge_base.db"
+    # 两个物理独立的数据库：原始文档库 与 知识点库
+    raw_docs_db_path: Path = DATA_DIR / "raw_docs.db"
+    knowledge_points_db_path: Path = DATA_DIR / "knowledge_points.db"
 
     # 大模型相关配置
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")

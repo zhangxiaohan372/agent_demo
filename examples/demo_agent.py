@@ -1,5 +1,6 @@
 from langchain_core.messages import HumanMessage
-from src.agent import build_graph, is_llm_ready, AgentState
+from src.agents.qa_agent import build_graph, AgentState
+from src.llm import is_llm_ready
 
 
 def run():
@@ -16,7 +17,7 @@ def run():
 
     app = build_graph()
 
-    question = "请在知识库中帮我检索关于 DocumentParser 和切分器机制的说明。"
+    question = "请在知识库中帮我检索关于 Chunker 分块器和切分机制的说明。"
     print(f"\n[用户提问]: {question}\n")
     print("⏳ 正在流转 LangGraph 工作流...")
 

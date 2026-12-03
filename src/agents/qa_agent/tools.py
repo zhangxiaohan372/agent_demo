@@ -1,5 +1,6 @@
 from langchain_core.tools import tool
-from src.knowledge.store import KnowledgeStore
+
+from src.knowledge.doc_store import DocStore
 
 
 @tool
@@ -10,7 +11,7 @@ def search_knowledge_base(query: str) -> str:
     Args:
         query: 检索关键词或短语
     """
-    store = KnowledgeStore()
+    store = DocStore()
     results = store.search_chunks(keyword=query, limit=4)
 
     if not results:
@@ -32,7 +33,7 @@ def search_knowledge_base(query: str) -> str:
 @tool
 def list_indexed_documents() -> str:
     """列出当前知识库中已录入的所有文档列表及其统计信息。"""
-    store = KnowledgeStore()
+    store = DocStore()
     docs = store.list_documents()
 
     if not docs:

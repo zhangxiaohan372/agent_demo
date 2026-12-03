@@ -1,10 +1,11 @@
 from typing import List
 from fastapi import APIRouter, HTTPException
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import HumanMessage
 
 from src.config import settings
-from src.agent import build_graph, is_llm_ready, AgentState
-from src.knowledge import DocumentParser, KnowledgeStore
+from src.agents.qa_agent import build_graph, AgentState
+from src.llm import is_llm_ready
+from src.knowledge import Chunker, DocStore
 from src.api.schemas import (
     ChatRequest,
     ChatResponse,
@@ -22,13 +23,14 @@ router = APIRouter()
 @router.get("/health", tags=["System"])
 def health_check():
     """系统健康检查与环境状态探测"""
-    store = KnowledgeStore()
+    store = DocStore()
     docs = store.list_documents()
     return {
         "status": "healthy",
         "llm_ready": is_llm_ready(),
         "model_name": settings.openai_model_name,
-        "database_path": str(settings.default_db_path),
+        "raw_docs_db_path": str(settings.raw_docs_db_path),
+        "knowledge_points_db_path": str(settings.knowledge_points_db_path),
         "indexed_documents_count": len(docs),
     }
 
@@ -90,14 +92,19 @@ def legacy_run(req: dict):
 
 @router.post("/knowledge/upload", response_model=DocumentUploadResponse, tags=["Knowledge"])
 def upload_document(req: DocumentUploadRequest):
-    """上传并智能切分 Markdown 或纯文本，入库持久化（无需向量模型）"""
-    parser = DocumentParser()
-    store = KnowledgeStore()
+    """上传并智能切分文档内容，入库持久化（无需向量模型）"""
+    filename = req.filename or "uploaded.txt"
+    doc_type = req.doc_type or "auto"
+    if doc_type == "auto":
+        doc_type = "markdown" if filename.lower().endswith((".md", ".markdown")) else "text"
 
-    doc_id, chunks = parser.parse_and_chunk(
+    chunker = Chunker()
+    store = DocStore()
+
+    doc_id, chunks = chunker.chunk(
         content=req.content,
-        filename=req.filename or "uploaded.txt",
-        doc_type=req.doc_type or "auto",
+        filename=filename,
+        doc_type=doc_type,
         extra_metadata=req.extra_metadata,
     )
 
@@ -107,15 +114,15 @@ def upload_document(req: DocumentUploadRequest):
     count = store.save_document(
         doc_id=doc_id,
         chunks=chunks,
-        filename=req.filename or "uploaded.txt",
-        doc_type=req.doc_type or "auto",
+        filename=filename,
+        doc_type=doc_type,
     )
 
     total_chars = sum(c.char_count for c in chunks)
 
     return DocumentUploadResponse(
         doc_id=doc_id,
-        filename=req.filename or "uploaded.txt",
+        filename=filename,
         chunk_count=count,
         char_count=total_chars,
         message=f"成功将文档切分为 {count} 个规范分片并存入数据库",
@@ -125,7 +132,7 @@ def upload_document(req: DocumentUploadRequest):
 @router.get("/knowledge/documents", response_model=List[DocumentItemResponse], tags=["Knowledge"])
 def list_documents():
     """获取知识库中所有已持久化的文档列表"""
-    store = KnowledgeStore()
+    store = DocStore()
     docs = store.list_documents()
     return [
         DocumentItemResponse(
@@ -143,7 +150,7 @@ def list_documents():
 @router.post("/knowledge/search", response_model=SearchResponse, tags=["Knowledge"])
 def search_knowledge(req: SearchRequest):
     """基于关键词对知识库分段进行检索（高效率，免向量化依赖）"""
-    store = KnowledgeStore()
+    store = DocStore()
     raw_results = store.search_chunks(keyword=req.keyword, limit=req.limit or 5)
 
     items = [

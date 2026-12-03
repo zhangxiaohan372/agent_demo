@@ -1,5 +1,5 @@
 from pathlib import Path
-from src.knowledge import DocumentParser, KnowledgeStore, process_and_store
+from src.knowledge import DocStore, process_and_store
 
 def run():
     print("=" * 65)
@@ -17,7 +17,7 @@ def run():
     print(f"✅ 处理完成！已生成文档 ID: {doc_id}，切分分块数: {chunk_count}")
 
     # 2. 查询文档库列表
-    store = KnowledgeStore()
+    store = DocStore()
     docs = store.list_documents()
     print("\n[2] 当前数据库中已收录的文档:")
     for d in docs:
@@ -35,7 +35,7 @@ def run():
         print(f"     内容开头: {preview[:45]}...")
 
     # 4. 执行关键词检索测试
-    keyword = "DocumentParser"
+    keyword = "Chunker"
     print(f"\n[4] 测试关键词检索: '{keyword}'")
     matches = store.search_chunks(keyword=keyword, limit=2)
     for idx, m in enumerate(matches, 1):
